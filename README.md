@@ -60,6 +60,17 @@ exactly when users would have noticed a problem.
 | F5 | Errors begin 60 seconds after start | Our smoke test or probe, after release |
 | F6 | Every answer takes 4 times as long | Our smoke test or probe, after release |
 
+## What counts as a failed change
+
+This is the project's own definition, chosen by the project, not taken from a standard:
+
+- A change **failed** if users already had the new version and it then had to be rolled back (F5, F6).
+- A release that was stopped before users got it (F1 to F4) is **not** a failed change. It is counted
+  separately, in the row "Stopped before users", so nothing is hidden.
+- A change that the security gate blocks is also counted separately. It was never deployed.
+
+The rate is failed changes divided by all changes that reached the deploy step.
+
 ## Limits
 
 - Pilot numbers are for checking that the test bed works. They are not final results.

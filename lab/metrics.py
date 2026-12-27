@@ -46,7 +46,12 @@ def table():
         add("2. Deployment success (DSR)", name, share(sum(d["outcome"] == "healthy" for d in some), len(some)))
         changes = {d["change_id"] for d in some}
         failed = {d["change_id"] for d in some if d["failure_phase"] == "after_release" and d["remediation"] != "none"}
+        # Our own definition: a change "failed" only if users already had it. Releases stopped earlier are shown apart.
         add("3. Change failure (CFR)", name, share(len(failed), len(changes)))
+        early = {d["change_id"] for d in some if d["failure_phase"] == "rollout"}
+        add("3b. Stopped before users, not in CFR", name, share(len(early), len(changes)))
+    blocked = sum(r["result"] == "blocked" for r in runs.values())
+    add("3c. Blocked by the security gate", "all runs", (str(blocked), f"of {len(runs)} runs; never deployed, not in CFR"))
     fixed = [r for r in recovery if r["t_recovered"]]
     times = [seconds(r["t_failure"], r["t_recovered"]) for r in fixed]
     add("4. Recovery time (MTTR)", "all faults", (f"{statistics.mean(times):.1f} s", f"mean of {len(times)}; {len(recovery) - len(fixed)} did not recover") if times else ("no data", ""))
