@@ -13,8 +13,8 @@ cluster, breaks it on purpose in six known ways, and records what happens.
 2. Choose **2 - Run the experiment** on the left, then **Run workflow**.
 3. Choose what to run, then press the green button:
    - `quick`: one normal release on one machine, about 10 minutes
-   - `pilot`: every scenario on one machine, about 75 minutes
-   - `final`: the final test on 5 machines together, about 2 hours. Read [FINAL-RUNS.md](FINAL-RUNS.md) first
+   - `pilot`: every scenario on one machine, about 1 hour
+   - `final`: the final test on 5 machines together, about 90 minutes. Read [FINAL-RUNS.md](FINAL-RUNS.md) first
 4. When it finishes, open the run. The table of results is on its summary page, and the full logs are
    under **Artifacts** at the bottom.
 

@@ -1,12 +1,10 @@
 # Runs the experiment on free GitHub machines and saves the logs as a zip file.
 name: 2 - Run the experiment
 on:
-  push:                     # TEMPORARY, only while testing before the merge
-    branches: [final-runs]
   workflow_dispatch:        # starts only when you press "Run workflow"
     inputs:
       what:
-        description: "quick = 1 normal run (10 min). pilot = every scenario once (75 min). final = the final test on 5 machines (2 hours)."
+        description: "quick = 1 normal run (10 min). pilot = every scenario once (1 hour). final = the final test on 5 machines (90 min)."
         type: choice
         options: [quick, pilot, final]
         default: quick
@@ -21,12 +19,12 @@ jobs:
     strategy:
       fail-fast: false      # if one machine has a problem, the others go on
       matrix:
-        machine: ${{ fromJSON('[1, 2]') }}
+        machine: ${{ fromJSON(inputs.what == 'final' && '[1, 2, 3, 4, 5]' || '[1]') }}
     defaults:
       run:
         shell: bash         # stop if any part of a step fails
     env:
-      WHAT: ${{ matrix.machine == 1 && 'pilot' || 'one s6' }}
+      WHAT: ${{ inputs.what }}
       MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -35,7 +33,7 @@ jobs:
       - name: Get the machine ready
         run: lab/setup.sh
       - name: Run
-        run: python3 lab/experiment.py $WHAT
+        run: python3 lab/experiment.py "$WHAT"
       - name: Work out the metrics
         if: always()
         run: python3 lab/metrics.py | tee -a "$GITHUB_STEP_SUMMARY"
