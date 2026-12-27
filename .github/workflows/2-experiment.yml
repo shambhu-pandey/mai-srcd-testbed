@@ -21,12 +21,12 @@ jobs:
     strategy:
       fail-fast: false      # if one machine has a problem, the others go on
       matrix:
-        machine: ${{ fromJSON(inputs.what == 'final' && '[1, 2, 3, 4, 5]' || '[1]') }}
+        machine: ${{ fromJSON('[1, 2]') }}
     defaults:
       run:
         shell: bash         # stop if any part of a step fails
     env:
-      WHAT: ${{ inputs.what || 'pilot' }}
+      WHAT: ${{ matrix.machine == 1 && 'pilot' || 'one s6' }}
       MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -35,7 +35,7 @@ jobs:
       - name: Get the machine ready
         run: lab/setup.sh
       - name: Run
-        run: python3 lab/experiment.py "$WHAT"
+        run: python3 lab/experiment.py $WHAT
       - name: Work out the metrics
         if: always()
         run: python3 lab/metrics.py | tee -a "$GITHUB_STEP_SUMMARY"
