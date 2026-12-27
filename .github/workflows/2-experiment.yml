@@ -1,8 +1,6 @@
 # Runs the experiment on a free GitHub machine and saves the logs as a zip file.
 name: 2 - Run the experiment
 on:
-  push:                     # TEMPORARY, only while testing before the merge
-    branches: [pilot]
   workflow_dispatch:        # starts only when you press "Run workflow"
     inputs:
       what:
@@ -30,9 +28,7 @@ jobs:
         run: lab/setup.sh
       - name: Run
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            python3 lab/experiment.py one s5 F6
-          elif [ "$WHAT" = "pilot" ]; then
+          if [ "$WHAT" = "pilot" ]; then
             python3 lab/experiment.py pilot
           else
             python3 lab/experiment.py one s1
