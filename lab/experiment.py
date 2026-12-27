@@ -75,6 +75,19 @@ def wait_for_good_probes(traffic, since, limit, patience=180):
     return None
 
 
+def trouble_start(probes, limit, latest):
+    """When the trouble really began: the first bad probe that was not followed by 5 good ones in a row."""
+    start, good = None, 0
+    for p in probes:
+        if bad(p, limit):
+            start, good = start or p["sent"], 0
+        else:
+            good += 1
+            if good == IN_A_ROW:
+                start = None
+    return min(start or latest, latest)
+
+
 def outage_seconds(probes):
     """Adds up the time from each first failed probe to the next good one."""
     total, down_since = 0.0, None
@@ -132,6 +145,7 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
     def undo(t_failure, t_detected, reason):
         """The new version was released but is bad: put the old one back and wait until it works."""
         nonlocal result, outcome, phase, remedy, t_removed, failure
+        t_failure = trouble_start(traffic.probes(line.t_deploy), limit, t_failure)
         run("helm", "rollback", "imaging", "-n", NAMESPACE, "--kube-context", CONTEXT, "--wait", "--timeout", "3m")
         t_removed = now()
         result, outcome, phase, remedy = "failed", "failed", "after_release", "rollback"

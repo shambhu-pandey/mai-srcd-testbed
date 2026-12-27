@@ -30,7 +30,9 @@ jobs:
         run: lab/setup.sh
       - name: Run
         run: |
-          if [ "$WHAT" = "pilot" ] || [ "$GITHUB_EVENT_NAME" = "push" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            python3 lab/experiment.py one s5 F6
+          elif [ "$WHAT" = "pilot" ]; then
             python3 lab/experiment.py pilot
           else
             python3 lab/experiment.py one s1
