@@ -242,7 +242,8 @@ def one_run(run_id, scenario, variant, repeat, order, speed):
             outage_s=outage_seconds(traffic.probes(line.t_deploy)))
     run("docker", "image", "rm", f"localhost/imaging-app:{run_id}", ok=False)
     free = shutil.disk_usage(ROOT).free / 1e9
-    print(f"    {result}; pipeline {(line.t_end - line.t_start).total_seconds():.0f} s; {free:.1f} GB disk free", flush=True)
+    why = f" ({failure['reason']})" if failure else ""
+    print(f"    {result}{why}; pipeline {(line.t_end - line.t_start).total_seconds():.0f} s; {free:.1f} GB disk free", flush=True)
 
 
 def cpu_model():

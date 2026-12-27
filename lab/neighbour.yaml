@@ -24,7 +24,7 @@ spec:
           while True:
               pass
       resources:
-        requests: {cpu: "1", memory: 64Mi}
+        requests: {cpu: "0.75", memory: 64Mi}     # more would leave no room for the new version to start
         limits: {cpu: "4", memory: 256Mi}
       securityContext:
         runAsNonRoot: true
