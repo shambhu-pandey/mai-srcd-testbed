@@ -221,6 +221,7 @@ def main():
         raise SystemExit(__doc__)
 
     print("Finding out how many images per second the app can handle ...", flush=True)
+    back_to_start()
     capacity = find_capacity()
     (LOGS / "capacity.json").write_text(json.dumps(capacity, indent=2))
     rate = round(SETTINGS["load_share"] * capacity["capacity_per_s"], 3)
