@@ -1,25 +1,33 @@
-# Runs the experiment on a free GitHub machine and saves the logs as a zip file.
+# Runs the experiment on free GitHub machines and saves the logs as a zip file.
 name: 2 - Run the experiment
 on:
+  push:                     # TEMPORARY, only while testing before the merge
+    branches: [final-runs]
   workflow_dispatch:        # starts only when you press "Run workflow"
     inputs:
       what:
-        description: "quick = one normal run. pilot = 5 normal runs, 6 planned failures, 1 security scan."
+        description: "quick = 1 normal run (10 min). pilot = every scenario once (75 min). final = the final test on 5 machines (2 hours)."
         type: choice
-        options: [quick, pilot]
+        options: [quick, pilot, final]
         default: quick
 permissions:
   contents: read            # this job can read the code, and change nothing
-concurrency: experiment     # one at a time
+concurrency: experiment     # one test at a time
 jobs:
   run:
+    name: machine ${{ matrix.machine }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false      # if one machine has a problem, the others go on
+      matrix:
+        machine: ${{ fromJSON(inputs.what == 'final' && '[1, 2, 3, 4, 5]' || '[1]') }}
     defaults:
       run:
         shell: bash         # stop if any part of a step fails
     env:
-      WHAT: ${{ inputs.what }}
+      WHAT: ${{ inputs.what || 'pilot' }}
+      MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -27,12 +35,7 @@ jobs:
       - name: Get the machine ready
         run: lab/setup.sh
       - name: Run
-        run: |
-          if [ "$WHAT" = "pilot" ]; then
-            python3 lab/experiment.py pilot
-          else
-            python3 lab/experiment.py one s1
-          fi
+        run: python3 lab/experiment.py "$WHAT"
       - name: Work out the metrics
         if: always()
         run: python3 lab/metrics.py | tee -a "$GITHUB_STEP_SUMMARY"
@@ -43,5 +46,31 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: logs-${{ github.run_number }}
+          name: logs-${{ github.run_number }}-machine-${{ matrix.machine }}
+          path: logs/
+
+  together:                 # after the final test: one table and one zip from all 5 machines
+    name: all machines together
+    needs: run
+    if: ${{ !cancelled() && inputs.what == 'final' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: logs-${{ github.run_number }}-machine-*
+          path: logs/
+      - name: Work out the metrics
+        run: python3 lab/metrics.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save all logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: all-logs-${{ github.run_number }}
           path: logs/

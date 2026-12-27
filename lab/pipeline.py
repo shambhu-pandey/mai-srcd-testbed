@@ -22,6 +22,14 @@ FAULTS = {
 }
 
 
+# Scenario 3: two smaller sizes. Scenario 6: the app shares the machine with a busy neighbour.
+SIZES = {
+    "A": {"cpu": SETTINGS["small_sizes"]["A"]["cpu"], "memory": SETTINGS["small_sizes"]["A"]["memory"]},
+    "B": {"cpu": SETTINGS["small_sizes"]["B"]["cpu"], "memory": SETTINGS["small_sizes"]["B"]["memory"]},
+    "shared": {"cpuRequest": "0.5", "cpu": "2"},        # 0.5 is promised, 2 is the most it may use
+}
+
+
 class Blocked(Exception):
     """The security gate said no, so nothing is deployed."""
 
@@ -35,8 +43,8 @@ class SmokeFailed(Exception):
 
 
 class Pipeline:
-    def __init__(self, run_id, fault=None, seeded=False):
-        self.run_id, self.fault, self.seeded = run_id, fault, seeded
+    def __init__(self, run_id, changes, seeded=False):
+        self.run_id, self.changes, self.seeded = run_id, changes, seeded
         self.stages, self.findings, self.t_deploy, self.t_detected, self.t_bad = [], [], None, None, None
 
     def go(self):
@@ -106,11 +114,11 @@ class Pipeline:
         """Start the new version. --atomic means: if it does not become healthy in time, go back by itself."""
         values = {"image.tag": self.run_id, "cpu": CONFIG["cpu"], "memory": CONFIG["memory"],
                   "maxSurge": CONFIG["max_surge"], "maxUnavailable": CONFIG["max_unavailable"]}
-        values |= FAULTS.get(self.fault, {})
+        values |= self.changes
         command = ["helm", "upgrade", "imaging", "chart", "-n", NAMESPACE, "--kube-context", CONTEXT,
                    "--reset-values", "--atomic", "--debug", "--timeout", f"{CONFIG['rollout_timeout_s']}s"]
         for name, value in values.items():
-            command += ["--set-string" if name in ("cpu", "image.tag") else "--set", f"{name}={value}"]
+            command += ["--set-string" if name in ("cpu", "cpuRequest", "image.tag") else "--set", f"{name}={value}"]
         self.t_deploy = now()
         helm = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         with open(LOGS / "raw" / f"{self.run_id}-helm.txt", "w") as f:

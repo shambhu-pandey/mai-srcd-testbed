@@ -35,9 +35,9 @@ spec:
             - {name: OMP_NUM_THREADS, value: "1"}
           ports:
             - containerPort: 8000
-          # "requests" is what is reserved, "limits" is the most it may use. Here they are equal.
+          # "requests" is what is reserved, "limits" is the most it may use. They are equal, except in Scenario 6.
           resources:
-            requests: {cpu: {{ .Values.cpu | quote }}, memory: {{ .Values.memory }}}
+            requests: {cpu: {{ .Values.cpuRequest | default .Values.cpu | quote }}, memory: {{ .Values.memory }}}
             limits: {cpu: {{ .Values.cpu | quote }}, memory: {{ .Values.memory }}}
           readinessProbe:
             httpGet: {path: /health, port: 8000}

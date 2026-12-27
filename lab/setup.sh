@@ -32,7 +32,7 @@ trap explain ERR
 
 echo "== 4. Prometheus, which records CPU and memory use"
 $KUBECTL apply -f lab/monitoring.yaml
-$KUBECTL -n monitoring rollout status deployment/prometheus --timeout=180s
+$KUBECTL -n monitoring rollout status deployment/prometheus --timeout=300s
 
 echo "== 5. The first healthy version of the app"
 docker build --provenance=false -q -t localhost/imaging-app:good --build-arg APP_VERSION=good app
