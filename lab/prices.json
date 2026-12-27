@@ -1,0 +1,6 @@
+{
+  "cpu_hour_usd": 0.0252,
+  "gib_hour_usd": 0.0063,
+  "price_source": "AWS m7i.2xlarge on-demand, US East, $0.4032 per hour, split evenly between 8 vCPU and 32 GiB (our choice)",
+  "price_date": "2026-12-25"
+}

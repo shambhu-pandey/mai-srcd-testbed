@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: imaging
+  labels: {app: imaging}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {app: imaging}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ .Values.maxSurge }}
+      maxUnavailable: {{ .Values.maxUnavailable }}
+  template:
+    metadata:
+      labels:
+        app: imaging
+        release-tag: {{ .Values.image.tag | quote }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: FAULT, value: {{ .Values.fault | quote }}}
+            - {name: OMP_NUM_THREADS, value: "1"}
+          ports:
+            - containerPort: 8000
+          # "requests" is what is reserved, "limits" is the most it may use. Here they are equal.
+          resources:
+            requests: {cpu: {{ .Values.cpu | quote }}, memory: {{ .Values.memory }}}
+            limits: {cpu: {{ .Values.cpu | quote }}, memory: {{ .Values.memory }}}
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 3
+            periodSeconds: 2
+            timeoutSeconds: 5
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: imaging
+spec:
+  type: NodePort
+  selector: {app: imaging}
+  ports:
+    - port: 8000
+      nodePort: 30080

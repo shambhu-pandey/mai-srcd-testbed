@@ -1,0 +1,23 @@
+# Looks at the free GitHub machine: processor, memory, disk and tools. Takes about a minute.
+name: 1 - Check the machine
+on:
+  workflow_dispatch:        # starts only when you press "Run workflow"
+permissions: {}
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          {
+            echo "### This machine"
+            echo '```'
+            echo "CPUs: $(nproc)"
+            lscpu | grep 'Model name'
+            free -g | head -2
+            df -h /
+            kind version
+            helm version --short
+            docker --version
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

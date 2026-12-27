@@ -1,0 +1,12 @@
+{
+  "policy_id": "baseline",
+  "config": {"cpu": "1", "memory": "2Gi", "max_surge": 1, "max_unavailable": 0, "tests": "all", "scan": "files+settings+image", "rollout_timeout_s": 180},
+  "config_id": "fp32-full-b1-w1-g1",
+  "model_sha256": "860ccb3f1c21c99d0410ad8a1ac4ef6b8fab60cec0a503b0ba42675741a750ae",
+  "watch_s": 180,
+  "load_share": 0.5,
+  "probe_every_s": 2,
+  "probes_in_a_row": 5,
+  "slow_factor": 3,
+  "full_size_images": 10
+}

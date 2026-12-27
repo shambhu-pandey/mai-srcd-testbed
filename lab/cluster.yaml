@@ -1,0 +1,16 @@
+# One small Kubernetes cluster that lives inside Docker on the GitHub machine.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: msrcd-lab
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    systemReserved:       # keep this much back for building and scanning
+      cpu: "500m"
+      memory: "6Gi"
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraPortMappings:    # reachable only from this same machine
+      - {containerPort: 30080, hostPort: 8080, listenAddress: "127.0.0.1"}
+      - {containerPort: 30090, hostPort: 9090, listenAddress: "127.0.0.1"}
