@@ -1,0 +1,5 @@
+# The kind of packages a medical imaging service needs. Versions are fixed on purpose,
+# so that every run tests exactly the same software. torch 2.11.0 matches the Kaggle half.
+torch==2.11.0
+monai==1.6.2
+numpy==2.3.5

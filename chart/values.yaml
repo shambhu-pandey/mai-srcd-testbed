@@ -1,0 +1,9 @@
+# The settings that the experiment can change.
+image:
+  repository: localhost/imaging-app
+  tag: good
+cpu: "1"
+memory: 2Gi
+fault: ""          # empty = no planned failure
+maxSurge: 1        # start one new copy first ...
+maxUnavailable: 0  # ... and only then stop the old one
