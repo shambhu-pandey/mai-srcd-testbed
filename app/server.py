@@ -17,6 +17,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -112,9 +113,13 @@ def main():
     server.daemon_threads = False       # finish the requests in progress before stopping
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
     threading.Thread(target=server.serve_forever).start()
-    import model
-    model.load()
-    model.segment(np.zeros((4, 32, 32, 32), dtype=np.float32))   # one practice run, so the first user is not slow
+    try:
+        import model
+        model.load()
+        model.segment(np.zeros((4, 32, 32, 32), dtype=np.float32))   # one practice run, so the first user is not slow
+    except Exception:
+        traceback.print_exc()
+        os._exit(1)                     # stop completely, so that Kubernetes sees the problem
     ready.set()
 
 

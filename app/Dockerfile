@@ -7,6 +7,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
         "torch==2.11.0+cpu" -r requirements.txt
 
+# A named user without admin rights. MONAI stops if the user has no name.
+RUN useradd --uid 10001 --no-create-home app
 COPY model.py server.py test_server.py ./
 # APP_VERSION changes in every run. This is the "harmless code change" of Scenario 1.
 ARG APP_VERSION=dev
