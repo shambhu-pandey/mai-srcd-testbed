@@ -54,4 +54,4 @@ def check_target():
 
 
 def job_id():
-    return os.environ.get("GITHUB_RUN_ID", "local") + "-" + os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    return "-".join(os.environ.get(x) or y for x, y in (("GITHUB_RUN_ID", "local"), ("GITHUB_RUN_ATTEMPT", "1"), ("MACHINE", "1")))

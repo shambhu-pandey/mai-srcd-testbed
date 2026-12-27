@@ -3,6 +3,7 @@ image:
   repository: localhost/imaging-app
   tag: good
 cpu: "1"
+cpuRequest: ""     # empty = the same as cpu
 memory: 2Gi
 fault: ""          # empty = no planned failure
 maxSurge: 1        # start one new copy first ...

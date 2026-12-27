@@ -1,4 +1,8 @@
-"""Reads the logs and works out the metrics. Prints a table and saves logs/metrics.csv."""
+"""Reads the logs and works out the metrics. Prints a table and saves logs/metrics.csv.
+
+The final test runs on 5 machines. For times, each machine first gives ONE number (its middle value).
+The table then shows the middle of those numbers, with the lowest and the highest.
+"""
 import csv
 import json
 import math
@@ -6,10 +10,13 @@ import statistics
 
 from common import LOGS, SETTINGS, when
 
+GROUPS = {"s1": "normal release", "s2": "many images", "s3A": "smaller size A", "s3B": "smaller size B",
+          "s5": "planned fault", "s6": "load jump + neighbour"}
+
 
 def read(name):
-    path = LOGS / f"{name}.jsonl"
-    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    """Reads one kind of log. After the final test there is one folder per machine, and all are read."""
+    return [json.loads(line) for path in sorted(LOGS.glob(f"**/{name}.jsonl")) for line in path.read_text().splitlines()]
 
 
 def seconds(a, b):
@@ -26,65 +33,132 @@ def share(part, whole):
     return f"{100 * p:.1f}%", f"{part} of {whole}; 95% interval {low:.0f}% to {high:.0f}%"
 
 
-def middle(values, unit):
-    if not values:
+def typical(pairs, unit, middle=statistics.median, digits=1):
+    """pairs = (machine, value). One machine: middle, lowest, highest. More machines: one value per machine first."""
+    pairs = list(pairs)
+    if not pairs:
         return "no data", ""
-    return f"{statistics.median(values):.1f} {unit}", f"median of {len(values)}; {min(values):.1f} to {max(values):.1f}"
+    by_machine = {}
+    for machine, value in pairs:
+        by_machine.setdefault(machine, []).append(value)
+    word = "mean" if middle is statistics.mean else "median"
+    show = lambda v: f"${v:.{digits}f}" if unit == "$" else f"{v:.{digits}f}{'' if unit == '%' else ' '}{unit}"
+    if len(by_machine) == 1:
+        values = [v for _, v in pairs]
+        return show(middle(values)), f"{word} of {len(values)}; {min(values):.{digits}f} to {max(values):.{digits}f}"
+    values = [middle(v) for v in by_machine.values()]
+    return show(statistics.median(values)), f"median of {len(values)} machines; {min(values):.{digits}f} to {max(values):.{digits}f}"
+
+
+def p95(values):
+    values = sorted(values)
+    return values[min(len(values) - 1, int(0.95 * len(values)))]
 
 
 def table():
-    runs, deploys = {r["run_id"]: r for r in read("runs")}, read("deployments")
-    recovery, findings, resources, requests = read("recovery"), read("findings"), read("resources"), read("requests")
-    prices = json.loads((LOGS / "prices.json").read_text())
+    runs = {r["run_id"]: r for r in read("runs") if r["scenario"] != "practice"}       # the practice run is not counted
+    deploys, recovery, findings, resources, requests = (
+        [x for x in read(name) if x["run_id"] in runs] for name in ("deployments", "recovery", "findings", "resources", "requests"))
+    prices = json.loads(next(LOGS.glob("**/prices.json")).read_text())
+    machine = {i: r["machine"] for i, r in runs.items()}
+    group = {i: GROUPS.get(r["scenario"] + (r["variant"] or "" if r["scenario"] == "s3" else "")) for i, r in runs.items()}
+    by_deploy = {d["deploy_id"]: d for d in deploys}
     rows = []
 
-    def add(metric, group, answer):
-        rows.append((metric, group, *answer))
+    def add(metric, which, answer):
+        rows.append((metric, which, *answer))
 
-    add("1. Pipeline time (PET)", "normal runs", middle([seconds(r["t_start"], r["t_end"]) for r in runs.values() if r["scenario"] == "s1"], "s"))
-    for name, some in (("no planned fault", [d for d in deploys if not d["injected_fault"]]), ("planned fault", [d for d in deploys if d["injected_fault"]])):
+    add("1. Pipeline time (PET)", "normal release", typical(((machine[i], seconds(r["t_start"], r["t_end"]))
+        for i, r in runs.items() if r["scenario"] == "s1"), "s"))
+    for name in GROUPS.values():
+        some = [d for d in deploys if group[d["run_id"]] == name]
+        if not some:
+            continue
         add("2. Deployment success (DSR)", name, share(sum(d["outcome"] == "healthy" for d in some), len(some)))
+        # Our own definition: a change "failed" only if users already had it. Releases stopped earlier are shown apart.
         changes = {d["change_id"] for d in some}
         failed = {d["change_id"] for d in some if d["failure_phase"] == "after_release" and d["remediation"] != "none"}
-        # Our own definition: a change "failed" only if users already had it. Releases stopped earlier are shown apart.
-        add("3. Change failure (CFR)", name, share(len(failed), len(changes)))
         early = {d["change_id"] for d in some if d["failure_phase"] == "rollout"}
+        add("3. Change failure (CFR)", name, share(len(failed), len(changes)))
         add("3b. Stopped before users, not in CFR", name, share(len(early), len(changes)))
     blocked = sum(r["result"] == "blocked" for r in runs.values())
     add("3c. Blocked by the security gate", "all runs", (str(blocked), f"of {len(runs)} runs; never deployed, not in CFR"))
+
     fixed = [r for r in recovery if r["t_recovered"]]
-    times = [seconds(r["t_failure"], r["t_recovered"]) for r in fixed]
-    add("4. Recovery time (MTTR)", "all faults", (f"{statistics.mean(times):.1f} s", f"mean of {len(times)}; {len(recovery) - len(fixed)} did not recover") if times else ("no data", ""))
-    for r in sorted(fixed, key=lambda r: r["fault_id"] or ""):
-        add("4. Recovery time (MTTR)", r["fault_id"] or "unplanned", (f"{seconds(r['t_failure'], r['t_recovered']):.1f} s", f"users saw errors for {r['outage_s']} s"))
-    for name, truth in (("5. Flaws found (VDR)", "vulnerable"), ("5. False alarms", "safe")):
-        some = [f for f in findings if f["truth"] == truth]
-        add(name, "Trivy, planted items", share(sum(f["detected"] for f in some), len(some)))
-    use = []
-    for d in deploys:
-        mine = [r for r in resources if r["deploy_id"] == d["deploy_id"] and r["version"] == d["run_id"] and d["outcome"] == "healthy"]
-        use += [50 * (min(1, r["cpu_used"] / d["cpu_allocated"]) + min(1, r["mem_used_gib"] / d["mem_allocated_gib"])) for r in mine]
-    add("6. Resource use (RUE)", "new version, healthy runs", (f"{statistics.mean(use):.1f}%", f"mean of {len(use)} samples") if use else ("no data", ""))
-    cost = [d["replicas"] * (d["cpu_allocated"] * prices["cpu_hour_usd"] + d["mem_allocated_gib"] * prices["gib_hour_usd"])
-            * seconds(d["t_deploy_start"], d["t_removed"]) / 3600 for d in deploys if d["outcome"] == "healthy"]
-    add("7. Deployment cost (DC)", "healthy runs, calculated", (f"${statistics.mean(cost):.5f}", f"mean of {len(cost)}; no money was paid") if cost else ("no data", ""))
+    back = lambda some: [(machine[r["run_id"]], seconds(r["t_failure"], r["t_recovered"])) for r in some]
+    planned = [r for r in recovery if r["fault_id"]]
+    value, detail = typical(back(r for r in fixed if r["fault_id"]), "s", statistics.mean)
+    add("4. Recovery time (MTTR)", "all faults", (value, detail and f"{detail}; {len(planned) - sum(r in fixed for r in planned)} did not recover"))
+    for name in sorted({r["fault_id"] or group[r["run_id"]] for r in recovery}):
+        mine = [r for r in recovery if (r["fault_id"] or group[r["run_id"]]) == name]
+        ok = [r for r in mine if r in fixed]
+        lost = statistics.median(by_deploy[r["deploy_id"]]["images_lost"] for r in mine)
+        value, detail = typical(back(ok), "s")
+        add("4. Recovery time (MTTR)", name, (value, f"users saw errors for {statistics.median(r['outage_s'] for r in mine):.1f} s; "
+            f"{lost:.0f} images lost; {detail}; {len(mine) - len(ok)} did not recover"))
+
+    # Scanning the same item on 5 machines is not 5 new facts, so every planted item counts once.
+    for metric, truth in (("5. Flaws found (VDR)", "vulnerable"), ("5. False alarms", "safe")):
+        items = {}
+        for f in findings:
+            if f["truth"] == truth:
+                items.setdefault(f["item_id"], []).append(f["detected"])
+        hits = sum((all if truth == "vulnerable" else any)(v) for v in items.values())
+        add(metric, "Trivy, planted items", share(hits, len(items)))
+
+    for name in GROUPS.values():
+        good = [d for d in deploys if d["outcome"] == "healthy" and group[d["run_id"]] == name]
+        if not good:
+            continue
+        use = []
+        for d in good:
+            mine = [50 * (min(1, r["cpu_used"] / d["cpu_allocated"]) + min(1, r["mem_used_gib"] / d["mem_allocated_gib"]))
+                    for r in resources if r["deploy_id"] == d["deploy_id"] and r["version"] == d["run_id"]]
+            use += [(machine[d["run_id"]], statistics.mean(mine))] if mine else []
+        add("6. Resource use (RUE)", name, typical(use, "%"))
+        hourly = lambda d: d["replicas"] * (d["cpu_allocated"] * prices["cpu_hour_usd"] + d["mem_allocated_gib"] * prices["gib_hour_usd"])
+        add("7. Deployment cost (DC)", name, typical(((machine[d["run_id"]], hourly(d) * seconds(d["t_deploy_start"], d["t_removed"]) / 3600)
+            for d in good), "$", digits=5))
     add("8. Imaging latency (MIIL)", "real model", ("from Kaggle", f"look up {SETTINGS['config_id']} in the Kaggle table"))
+
+    for load in SETTINGS["load_steps"]:                 # scenario 2: only the new version, once it was ready
+        mine = [r for r in requests if r["kind"] == "image" and runs[r["run_id"]]["scenario"] == "s2" and r["load"] == load
+                and by_deploy[r["deploy_id"]]["t_ready"] and r["t_sent"] >= by_deploy[r["deploy_id"]]["t_ready"]]
+        if not mine:
+            continue
+        name = f"many images, {load:.0%} load"
+        per_run = {}
+        for r in mine:
+            if r["status"] == 200:
+                per_run.setdefault(r["run_id"], []).append(r["latency_ms"])
+        add("Waiting time, 95% of images (stand-in)", name, typical(((machine[i], p95(v)) for i, v in per_run.items()), "ms", digits=0))
+        add("Images lost", name, share(sum(r["status"] != 200 for r in mine), len(mine)))
+    jump = [r for r in requests if r["kind"] == "image" and runs[r["run_id"]]["scenario"] == "s6" and r["load"] == SETTINGS["load_steps"][-1]]
+    if jump:
+        add("Images lost", "load jump + neighbour, during the jump", share(sum(r["status"] != 200 for r in jump), len(jump)))
+
     for size in ("4x64x64x64", "4x240x240x155"):
-        add("Request overhead (stand-in)", size, middle([r["overhead_ms"] for r in requests
-            if r["kind"] == "image" and r["input_size"] == size and r["overhead_ms"] and (r["offered_rate"] is None or size == "4x64x64x64")], "ms"))
-    return rows
+        add("Request overhead (stand-in)", size, typical(((machine[r["run_id"]], r["overhead_ms"]) for r in requests
+            if r["kind"] == "image" and r["input_size"] == size and r["overhead_ms"] and runs[r["run_id"]]["scenario"] == "s1"), "ms"))
+    return rows, runs
 
 
 if __name__ == "__main__":
     if not read("runs"):
         raise SystemExit("There are no finished runs to measure. Look at the step above to see what went wrong.")
-    rows = table()
+    rows, runs = table()
     with open(LOGS / "metrics.csv", "w", newline="") as f:
         csv.writer(f).writerows([("metric", "group", "value", "detail"), *rows])
-    print("## Pilot results\n\nA small first test. Do not report these numbers as final results.\n")
+    machines = {r["machine"]: r["cpu_model"] for r in runs.values()}
+    print(f"## Results from {len(machines)} machine{'s' * (len(machines) > 1)} and {len(runs)} runs\n")
+    if len(machines) < 5:
+        print("A test of the test bed. Do not report these numbers as final results.\n")
     print("| Metric | Which runs | Value | Detail |\n| --- | --- | --- | --- |")
     for row in rows:
         print("| " + " | ".join(row) + " |")
+    print("\nProcessors: " + "; ".join(f"machine {m}: {name}" for m, name in sorted(machines.items())))
+    if len({r["versions_hash"] for r in runs.values()}) > 1:
+        print("\n**Warning:** the machines did not all use the same tool versions. See versions.txt of each machine.")
     broken = read("broken_runs")
     if broken:
         print(f"\n**{len(broken)} runs broke:** " + ", ".join(b["run_id"] for b in broken))

@@ -11,7 +11,10 @@ cluster, breaks it on purpose in six known ways, and records what happens.
 
 1. Open the **Actions** tab.
 2. Choose **2 - Run the experiment** on the left, then **Run workflow**.
-3. Choose `quick` the first time, then press the green button.
+3. Choose what to run, then press the green button:
+   - `quick`: one normal release on one machine, about 10 minutes
+   - `pilot`: every scenario on one machine, about 1 hour
+   - `final`: the final test on 5 machines together, about 90 minutes. Read [FINAL-RUNS.md](FINAL-RUNS.md) first
 4. When it finishes, open the run. The table of results is on its summary page, and the full logs are
    under **Artifacts** at the bottom.
 
@@ -42,12 +45,24 @@ exactly when users would have noticed a problem.
 | `lab/cluster.yaml`, `lab/monitoring.yaml` | The small cluster, and Prometheus, which measures CPU and memory |
 | `lab/setup.sh` | Gets the machine ready |
 | `lab/settings.json`, `lab/prices.json` | The numbers you may want to change |
+| `lab/neighbour.yaml` | The busy neighbour of scenario 6 |
 | `lab/traffic.py` | Sends images and notes how each request went |
 | `lab/pipeline.py` | The pipeline shown above |
 | `lab/truth.csv`, `lab/seeds.py` | The answer sheet of 16 planted flaws and 16 safe twins, and the script that makes them |
 | `lab/experiment.py` | Runs everything in shuffled order and writes the logs |
 | `lab/metrics.py` | Turns the logs into the metrics |
 | `.github/workflows/` | The two buttons in the Actions tab |
+
+## The scenarios
+
+| Scenario | What happens |
+| --- | --- |
+| 1 | A normal release |
+| 2 | After the release, more and more images arrive: 50%, 80%, then 120% of the top speed |
+| 3 | The app gets a smaller size: A or B in `lab/settings.json` |
+| 4 | Planted security flaws, which the gate must block |
+| 5 | A planned failure, F1 to F6 |
+| 6 | The load jumps to 120% during the release, while a busy neighbour uses the same machine |
 
 ## The planned failures
 

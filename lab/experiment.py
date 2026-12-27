@@ -1,12 +1,18 @@
 """Runs the experiment and writes the logs.
 
-  python3 lab/experiment.py pilot            the whole pilot, in shuffled order
-  python3 lab/experiment.py one s1           one normal deployment
-  python3 lab/experiment.py one s4           one scan of the planted flaws
-  python3 lab/experiment.py one s5 F2        one planned failure, here F2
+  python3 lab/experiment.py quick            one normal release
+  python3 lab/experiment.py pilot            every scenario, to check that all of them work
+  python3 lab/experiment.py final            one machine's part of the final test
+  python3 lab/experiment.py one s1           only scenario 1, a normal release
+  python3 lab/experiment.py one s2           only scenario 2, more and more images
+  python3 lab/experiment.py one s3 A         only scenario 3, a smaller size, here A
+  python3 lab/experiment.py one s4           only scenario 4, the planted flaws
+  python3 lab/experiment.py one s5 F2        only scenario 5, a planned failure, here F2
+  python3 lab/experiment.py one s6           only scenario 6, a load jump and a busy neighbour
 """
 import hashlib
 import json
+import os
 import random
 import shutil
 import statistics
@@ -18,9 +24,10 @@ import urllib.parse
 import urllib.request
 
 from common import (CONTEXT, LOGS, NAMESPACE, ROOT, SETTINGS, check_target, job_id, kubectl, log, now, run, text, when)
-from pipeline import CONFIG, FAULTS, Blocked, Pipeline, RolloutFailed, SmokeFailed
-from traffic import FULL, Traffic, find_capacity
+from pipeline import CONFIG, FAULTS, SIZES, Blocked, Pipeline, RolloutFailed, SmokeFailed
+from traffic import FULL, Traffic, find_top_speed
 
+MACHINE = int(os.environ.get("MACHINE") or 1)      # the final test runs on machines 1 to 5
 IN_A_ROW = SETTINGS["probes_in_a_row"]
 BAD_STATES = {"ErrImagePull", "ImagePullBackOff", "CrashLoopBackOff", "Error", "OOMKilled", "RunContainerError"}
 
@@ -133,13 +140,27 @@ def back_to_start():
     kubectl("wait", "--for=delete", "pod", "-l", "app=imaging,release-tag!=good", "--timeout=90s", ok=False)
 
 
-def one_run(run_id, scenario, fault, repeat, order, rate, limit):
+def neighbour(action):
+    if action == "start":
+        kubectl("apply", "-f", ROOT / "lab/neighbour.yaml")
+        kubectl("wait", "--for=condition=Ready", "pod/neighbour", "--timeout=60s")
+    else:
+        kubectl("delete", "pod", "neighbour", "--ignore-not-found", "--wait=true", ok=False)
+
+
+def one_run(run_id, scenario, variant, repeat, order, speed):
+    """One release from start to finish. variant is a fault (F1 to F6), a small size (A or B) or empty."""
     deploy_id = run_id + "-1"
     print(f"\n--- {order}. {run_id}", flush=True)
     back_to_start()
     known = set(kubectl("get", "pods", "-l", "app=imaging", "-o", "name").stdout.replace("pod/", "").split())
-    line = Pipeline(run_id, fault, seeded=scenario == "s4")
+    fault = variant if scenario == "s5" else None
+    changes = FAULTS[fault] if fault else SIZES["shared"] if scenario == "s6" else SIZES[variant] if scenario == "s3" else {}
+    line = Pipeline(run_id, changes, seeded=scenario == "s4")
     pods = PodWatcher(known)
+    # A probe may have to wait behind an image, so "too slow" is measured in image times: more than 3 of them.
+    limit = round(SETTINGS["slow_factor"] * speed["quiet_ms"])
+    low, _, high = SETTINGS["load_steps"]
     result, outcome, phase, remedy, t_ready, t_removed, failure = "passed", None, "none", "none", None, None, None
 
     def undo(t_failure, t_detected, reason):
@@ -152,10 +173,17 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
         failure = {"t_failure": t_failure, "t_detected": t_detected, "reason": reason,
                    "t_recovered": wait_for_good_probes(traffic, t_removed, limit), "recovery_method": "helm_rollback"}
 
-    with Traffic(rate, SETTINGS["probe_every_s"]) as traffic:
+    if scenario == "s6":
+        neighbour("start")
+    with Traffic(speed, SETTINGS["load_share"], SETTINGS["probe_every_s"]) as traffic:
         time.sleep(20)                                  # a quiet look at the old version, to know what is normal
         began = now()
         usual = statistics.median(p["latency_ms"] for p in traffic.probes())
+        spike = threading.Timer(SETTINGS["step_s"], traffic.set_load, [low])
+        if scenario == "s6":                            # the load jumps up, and the release starts at that moment
+            time.sleep(SETTINGS["step_s"] - 20)
+            traffic.set_load(high)
+            spike.start()
         pods.start()
         try:
             line.go()
@@ -172,31 +200,41 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
         except SmokeFailed as e:                        # released, but the first test images already go wrong
             undo(line.t_bad, line.t_detected, str(e))
 
-        if outcome == "healthy":                        # watch the new version for 3 minutes
+        if outcome == "healthy" and scenario == "s2":   # more and more images. Going back would not help here
+            for share in SETTINGS["load_steps"]:
+                traffic.set_load(share)
+                time.sleep(SETTINGS["step_s"])
+        elif outcome == "healthy":                      # watch the new version for 3 minutes
             until = time.monotonic() + SETTINGS["watch_s"]
             while time.monotonic() < until and failure is None:
                 time.sleep(1)
                 last = traffic.probes(t_ready)[-IN_A_ROW:]
                 if len(last) == IN_A_ROW and all(bad(p, limit) for p in last):      # F5 and F6 end up here
                     undo(last[0]["sent"], now(), "errors" if last[0]["status"] != 200 else "slow")
+        spike.cancel()
         pods.stopping.set()
+    if scenario == "s6":
+        neighbour("stop")
 
     if scenario == "s1" and outcome == "healthy":       # full-size images, one at a time, to measure the overhead
         for _ in range(SETTINGS["full_size_images"]):
             traffic.one("image", FULL)
     ended = now()
 
+    config = CONFIG | {k: v for k, v in changes.items() if k in ("cpu", "cpuRequest", "memory") and not fault}
     traffic.save(run_id, deploy_id)
     save_resources(run_id, deploy_id, pods.pods, began, ended)
-    log("runs", run_id=run_id, scenario=scenario, policy_id=SETTINGS["policy_id"], repeat_no=repeat, job_id=job_id(),
-        order_in_job=order, cpu_model=cpu_model(), runner_image=runner_image(), config_id=SETTINGS["config_id"],
-        model_sha256=SETTINGS["model_sha256"], config=CONFIG, versions_hash=versions_hash(), offered_rate=rate,
-        usual_probe_ms=usual, probe_limit_ms=limit, t_start=text(line.t_start), t_end=text(line.t_end), stages=line.stages, result=result)
+    log("runs", run_id=run_id, scenario=scenario, variant=variant, policy_id=SETTINGS["policy_id"], repeat_no=repeat,
+        machine=MACHINE, job_id=job_id(), order_in_job=order, cpu_model=cpu_model(), runner_image=runner_image(),
+        config_id=SETTINGS["config_id"], model_sha256=SETTINGS["model_sha256"], config=config, versions_hash=versions_hash(),
+        speed=speed, load_steps=traffic.steps, usual_probe_ms=usual, probe_limit_ms=limit,
+        t_start=text(line.t_start), t_end=text(line.t_end), stages=line.stages, result=result)
     if outcome:
-        used = FAULTS.get(fault, {})
+        used = CONFIG | changes
         log("deployments", run_id=run_id, deploy_id=deploy_id, change_id=run_id, attempt_no=1, t_deploy_start=text(line.t_deploy),
             t_ready=text(t_ready), t_removed=text(t_removed or ended), outcome=outcome, failure_phase=phase, remediation=remedy,
-            injected_fault=fault, cpu_allocated=float(CONFIG["cpu"]), mem_allocated_gib=gib(used.get("memory", CONFIG["memory"])), replicas=1)
+            injected_fault=fault, images_lost=traffic.lost_images(line.t_deploy),
+            cpu_allocated=float(used.get("cpuRequest") or used["cpu"]), mem_allocated_gib=gib(used["memory"]), replicas=1)
     if failure:
         log("recovery", run_id=run_id, deploy_id=deploy_id, fault_id=fault, t_injected=text(line.t_deploy),
             t_failure=text(failure["t_failure"]), t_detected=text(failure["t_detected"]), t_recovered=text(failure["t_recovered"]),
@@ -204,7 +242,8 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
             outage_s=outage_seconds(traffic.probes(line.t_deploy)))
     run("docker", "image", "rm", f"localhost/imaging-app:{run_id}", ok=False)
     free = shutil.disk_usage(ROOT).free / 1e9
-    print(f"    {result}; pipeline {(line.t_end - line.t_start).total_seconds():.0f} s; {free:.1f} GB disk free", flush=True)
+    why = f" ({failure['reason']})" if failure else ""
+    print(f"    {result}{why}; pipeline {(line.t_end - line.t_start).total_seconds():.0f} s; {free:.1f} GB disk free", flush=True)
 
 
 def cpu_model():
@@ -213,7 +252,6 @@ def cpu_model():
 
 
 def runner_image():
-    import os
     return f"{os.environ.get('ImageOS', 'local')}-{os.environ.get('ImageVersion', '')}"
 
 
@@ -221,37 +259,47 @@ def versions_hash():
     return hashlib.sha256((LOGS / "versions.txt").read_bytes()).hexdigest()[:12]
 
 
+def make_plan(what):
+    """The list of runs, in mixed order, so that a slow moment does not hit only one scenario."""
+    if what == "quick":
+        return [("s1", None, 1)]
+    many = {"pilot": 1, "final": 2}[what]
+    plan = [("s1", None, n) for n in range(1, 3 * many + 1)] + [("s2", None, n) for n in range(1, many + 1)]
+    plan += [("s3", size, n) for size in ("A", "B") for n in range(1, many + 1)] + [("s4", None, 1)]
+    plan += [("s5", f, 1) for f in FAULTS] + [("s6", None, n) for n in range(1, many + 1)]
+    random.Random(2026 + MACHINE).shuffle(plan)         # each machine has its own order, the same one every time
+    return [("practice", None, 1)] + plan               # the first run is slower, so it is not counted
+
+
 def main():
     check_target()
     (LOGS / "raw").mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / "lab/prices.json", LOGS)
-    if sys.argv[1:2] == ["pilot"]:
-        plan = [("s1", None, n) for n in range(1, 6)] + [("s5", f, 1) for f in FAULTS] + [("s4", None, 1)]
-        random.Random(2026).shuffle(plan)               # mixed order, so a slow moment does not hit only one scenario
-    elif sys.argv[1:2] == ["one"] and len(sys.argv) in (3, 4) and sys.argv[2] in ("s1", "s4", "s5"):
-        fault = sys.argv[3] if len(sys.argv) == 4 else None
-        if (sys.argv[2] == "s5") != (fault in FAULTS):
-            raise SystemExit("Scenario s5 needs a fault, F1 to F6. The others take none.")
-        plan = [(sys.argv[2], fault, 1)]
+    args = sys.argv[1:]
+    if args in (["quick"], ["pilot"], ["final"]):
+        plan = make_plan(args[0])
+    elif args[:1] == ["one"] and len(args) in (2, 3):
+        variants = {"s1": [None], "s2": [None], "s3": ["A", "B"], "s4": [None], "s5": list(FAULTS), "s6": [None]}
+        scenario, variant = args[1], args[2] if len(args) == 3 else None
+        if variant not in variants.get(scenario, []):
+            raise SystemExit(__doc__)
+        plan = [(scenario, variant, 1)]
     else:
         raise SystemExit(__doc__)
 
     print("Finding out how many images per second the app can handle ...", flush=True)
     back_to_start()
-    capacity = find_capacity()
-    (LOGS / "capacity.json").write_text(json.dumps(capacity, indent=2))
-    rate = round(SETTINGS["load_share"] * capacity["capacity_per_s"], 3)
-    # A probe may have to wait behind an image, so "too slow" is measured in image times: more than 3 of them.
-    limit = round(SETTINGS["slow_factor"] * capacity["quiet_ms"])
-    print(f"Capacity is about {capacity['capacity_per_s']} per second, so the test load is {rate} per second.", flush=True)
+    speed = find_top_speed()
+    print(f"Machine {MACHINE}: one image takes {speed['quiet_ms']:.0f} ms, so the top speed is {speed['top_per_s']} per second.", flush=True)
 
     broken = 0
-    for order, (scenario, fault, repeat) in enumerate(plan, 1):
-        run_id = "-".join(x for x in (scenario, (fault or "").lower(), "base", f"{repeat:03d}") if x)
+    for order, (scenario, variant, repeat) in enumerate(plan, 1):
+        run_id = "-".join(x for x in (f"m{MACHINE}", scenario, (variant or "").lower(), "base", f"{repeat:03d}") if x)
         try:
-            one_run(run_id, scenario, fault, repeat, order, rate, limit)
+            one_run(run_id, scenario, variant, repeat, order, speed)
         except Exception:                               # one broken run must not lose the others
             broken += 1
+            neighbour("stop")
             print(traceback.format_exc(), flush=True)
             log("broken_runs", run_id=run_id, t=text(now()), error=traceback.format_exc()[-3000:])
     print(f"\nFinished: {len(plan) - broken} of {len(plan)} runs worked.")
