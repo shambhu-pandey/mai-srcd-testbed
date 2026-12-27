@@ -30,10 +30,14 @@ class RolloutFailed(Exception):
     """Helm could not start the new version and put the old one back."""
 
 
+class SmokeFailed(Exception):
+    """The new version started, but its first test images did not come back well."""
+
+
 class Pipeline:
     def __init__(self, run_id, fault=None, seeded=False):
         self.run_id, self.fault, self.seeded = run_id, fault, seeded
-        self.stages, self.findings, self.t_deploy, self.t_detected = [], [], None, None
+        self.stages, self.findings, self.t_deploy, self.t_detected, self.t_bad = [], [], None, None, None
 
     def go(self):
         self.t_start = now()
@@ -122,4 +126,5 @@ class Pipeline:
         for _ in range(3):
             reply = send(SMALL)
             if reply["status"] != 200:
-                raise RuntimeError(f"smoke test: the app answered {reply['status']}")
+                self.t_bad, self.t_detected = reply["sent"], now()
+                raise SmokeFailed(f"smoke test: {reply['status']}")

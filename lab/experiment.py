@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 
 from common import (CONTEXT, LOGS, NAMESPACE, ROOT, SETTINGS, check_target, job_id, kubectl, log, now, run, text, when)
-from pipeline import CONFIG, FAULTS, Blocked, Pipeline, RolloutFailed
+from pipeline import CONFIG, FAULTS, Blocked, Pipeline, RolloutFailed, SmokeFailed
 from traffic import FULL, Traffic, find_capacity
 
 IN_A_ROW = SETTINGS["probes_in_a_row"]
@@ -127,6 +127,15 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
     pods = PodWatcher(known)
     result, outcome, phase, remedy, t_ready, t_removed, failure = "passed", None, "none", "none", None, None, None
 
+    def undo(t_failure, t_detected, reason):
+        """The new version was released but is bad: put the old one back and wait until it works."""
+        nonlocal result, outcome, phase, remedy, t_removed, failure
+        run("helm", "rollback", "imaging", "-n", NAMESPACE, "--kube-context", CONTEXT, "--wait", "--timeout", "3m")
+        t_removed = now()
+        result, outcome, phase, remedy = "failed", "failed", "after_release", "rollback"
+        failure = {"t_failure": t_failure, "t_detected": t_detected, "reason": reason,
+                   "t_recovered": wait_for_good_probes(traffic, t_removed, limit), "recovery_method": "helm_rollback"}
+
     with Traffic(rate, SETTINGS["probe_every_s"]) as traffic:
         time.sleep(20)                                  # a quiet look at the old version, to know what is normal
         began = now()
@@ -144,6 +153,8 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
             failure = {"t_failure": pods.trouble or first_unhealthy(new) or line.t_deploy, "reason": pods.reason or "not ready",
                        "t_detected": line.t_detected, "t_recovered": wait_for_good_probes(traffic, back, limit),
                        "recovery_method": "helm_auto"}
+        except SmokeFailed as e:                        # released, but the first test images already go wrong
+            undo(line.t_bad, line.t_detected, str(e))
 
         if outcome == "healthy":                        # watch the new version for 3 minutes
             until = time.monotonic() + SETTINGS["watch_s"]
@@ -151,13 +162,7 @@ def one_run(run_id, scenario, fault, repeat, order, rate, limit):
                 time.sleep(1)
                 last = traffic.probes(t_ready)[-IN_A_ROW:]
                 if len(last) == IN_A_ROW and all(bad(p, limit) for p in last):      # F5 and F6 end up here
-                    seen = now()
-                    run("helm", "rollback", "imaging", "-n", NAMESPACE, "--kube-context", CONTEXT, "--wait", "--timeout", "3m")
-                    back = now()
-                    result, outcome, phase, remedy, t_removed = "failed", "failed", "after_release", "rollback", back
-                    failure = {"t_failure": last[0]["sent"], "t_detected": seen,
-                               "reason": "errors" if last[0]["status"] != 200 else "slow",
-                               "t_recovered": wait_for_good_probes(traffic, back, limit), "recovery_method": "helm_rollback"}
+                    undo(last[0]["sent"], now(), "errors" if last[0]["status"] != 200 else "slow")
         pods.stopping.set()
 
     if scenario == "s1" and outcome == "healthy":       # full-size images, one at a time, to measure the overhead

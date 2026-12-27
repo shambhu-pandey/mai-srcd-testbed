@@ -22,6 +22,14 @@ echo "== 3. The Kubernetes cluster"
 kind create cluster --config "${CLUSTER_CONFIG:-lab/cluster.yaml}" --wait 120s
 KUBECTL="kubectl --context kind-msrcd-lab"
 
+explain() {   # if a later step fails, show what the cluster says about it
+  $KUBECTL describe nodes | sed -n '/^Conditions/,$p' || true
+  $KUBECTL get pods -A -o wide || true
+  $KUBECTL get events -A --sort-by=.lastTimestamp | tail -40 || true
+  $KUBECTL -n monitoring logs deployment/prometheus --tail=30 || true
+}
+trap explain ERR
+
 echo "== 4. Prometheus, which records CPU and memory use"
 $KUBECTL apply -f lab/monitoring.yaml
 $KUBECTL -n monitoring rollout status deployment/prometheus --timeout=180s

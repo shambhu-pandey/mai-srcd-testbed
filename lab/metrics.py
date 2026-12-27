@@ -71,6 +71,8 @@ def table():
 
 
 if __name__ == "__main__":
+    if not read("runs"):
+        raise SystemExit("There are no finished runs to measure. Look at the step above to see what went wrong.")
     rows = table()
     with open(LOGS / "metrics.csv", "w", newline="") as f:
         csv.writer(f).writerows([("metric", "group", "value", "detail"), *rows])
