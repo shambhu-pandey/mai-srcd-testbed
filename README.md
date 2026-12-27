@@ -57,8 +57,8 @@ exactly when users would have noticed a problem.
 | F2 | The app stops at start | Helm |
 | F3 | The app never says it is ready | Helm |
 | F4 | Far too little memory | Helm |
-| F5 | Errors begin 60 seconds after start | Our probe, after release |
-| F6 | Every answer takes 4 times as long | Our probe, after release |
+| F5 | Errors begin 60 seconds after start | Our smoke test or probe, after release |
+| F6 | Every answer takes 4 times as long | Our smoke test or probe, after release |
 
 ## Limits
 
