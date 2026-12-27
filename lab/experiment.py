@@ -118,7 +118,7 @@ def back_to_start():
     kubectl("wait", "--for=delete", "pod", "-l", "app=imaging,release-tag!=good", "--timeout=90s", ok=False)
 
 
-def one_run(run_id, scenario, fault, repeat, order, rate):
+def one_run(run_id, scenario, fault, repeat, order, rate, limit):
     deploy_id = run_id + "-1"
     print(f"\n--- {order}. {run_id}", flush=True)
     back_to_start()
@@ -131,7 +131,6 @@ def one_run(run_id, scenario, fault, repeat, order, rate):
         time.sleep(20)                                  # a quiet look at the old version, to know what is normal
         began = now()
         usual = statistics.median(p["latency_ms"] for p in traffic.probes())
-        limit = SETTINGS["slow_factor"] * usual
         pods.start()
         try:
             line.go()
@@ -156,9 +155,6 @@ def one_run(run_id, scenario, fault, repeat, order, rate):
                     run("helm", "rollback", "imaging", "-n", NAMESPACE, "--kube-context", CONTEXT, "--wait", "--timeout", "3m")
                     back = now()
                     result, outcome, phase, remedy, t_removed = "failed", "failed", "after_release", "rollback", back
-                    first = [p for p in traffic.probes(t_ready)]
-                    while first and not bad(first[0], limit):
-                        first.pop(0)
                     failure = {"t_failure": last[0]["sent"], "t_detected": seen,
                                "reason": "errors" if last[0]["status"] != 200 else "slow",
                                "t_recovered": wait_for_good_probes(traffic, back, limit), "recovery_method": "helm_rollback"}
@@ -174,7 +170,7 @@ def one_run(run_id, scenario, fault, repeat, order, rate):
     log("runs", run_id=run_id, scenario=scenario, policy_id=SETTINGS["policy_id"], repeat_no=repeat, job_id=job_id(),
         order_in_job=order, cpu_model=cpu_model(), runner_image=runner_image(), config_id=SETTINGS["config_id"],
         model_sha256=SETTINGS["model_sha256"], config=CONFIG, versions_hash=versions_hash(), offered_rate=rate,
-        usual_probe_ms=usual, t_start=text(line.t_start), t_end=text(line.t_end), stages=line.stages, result=result)
+        usual_probe_ms=usual, probe_limit_ms=limit, t_start=text(line.t_start), t_end=text(line.t_end), stages=line.stages, result=result)
     if outcome:
         used = FAULTS.get(fault, {})
         log("deployments", run_id=run_id, deploy_id=deploy_id, change_id=run_id, attempt_no=1, t_deploy_start=text(line.t_deploy),
@@ -223,13 +219,15 @@ def main():
     capacity = find_capacity()
     (LOGS / "capacity.json").write_text(json.dumps(capacity, indent=2))
     rate = round(SETTINGS["load_share"] * capacity["capacity_per_s"], 3)
+    # A probe may have to wait behind an image, so "too slow" is measured in image times: more than 3 of them.
+    limit = round(SETTINGS["slow_factor"] * capacity["quiet_ms"])
     print(f"Capacity is about {capacity['capacity_per_s']} per second, so the test load is {rate} per second.", flush=True)
 
     broken = 0
     for order, (scenario, fault, repeat) in enumerate(plan, 1):
         run_id = "-".join(x for x in (scenario, (fault or "").lower(), "base", f"{repeat:03d}") if x)
         try:
-            one_run(run_id, scenario, fault, repeat, order, rate)
+            one_run(run_id, scenario, fault, repeat, order, rate, limit)
         except Exception:                               # one broken run must not lose the others
             broken += 1
             print(traceback.format_exc(), flush=True)
