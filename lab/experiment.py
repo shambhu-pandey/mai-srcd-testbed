@@ -114,7 +114,9 @@ def gib(memory):
 
 def back_to_start():
     """Every run begins from the same healthy version."""
-    run("helm", "upgrade", "--install", "imaging", "chart", "-n", NAMESPACE, "--kube-context", CONTEXT, "--wait", "--timeout", "5m")
+    # Without --reset-values Helm would quietly keep the settings of the run before.
+    run("helm", "upgrade", "--install", "imaging", "chart", "-n", NAMESPACE, "--kube-context", CONTEXT,
+        "--reset-values", "--wait", "--timeout", "5m")
     kubectl("wait", "--for=delete", "pod", "-l", "app=imaging,release-tag!=good", "--timeout=90s", ok=False)
 
 

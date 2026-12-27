@@ -108,7 +108,7 @@ class Pipeline:
                   "maxSurge": CONFIG["max_surge"], "maxUnavailable": CONFIG["max_unavailable"]}
         values |= FAULTS.get(self.fault, {})
         command = ["helm", "upgrade", "imaging", "chart", "-n", NAMESPACE, "--kube-context", CONTEXT,
-                   "--atomic", "--debug", "--timeout", f"{CONFIG['rollout_timeout_s']}s"]
+                   "--reset-values", "--atomic", "--debug", "--timeout", f"{CONFIG['rollout_timeout_s']}s"]
         for name, value in values.items():
             command += ["--set-string" if name in ("cpu", "image.tag") else "--set", f"{name}={value}"]
         self.t_deploy = now()
