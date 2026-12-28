@@ -15,7 +15,7 @@ cluster, breaks it on purpose in six known ways, and records what happens.
    - `quick`: one normal release on one machine, about 10 minutes
    - `pilot`: every scenario on one machine, about 1 hour
    - `final`: the final test on 5 machines together, about 90 minutes. Read [FINAL-RUNS.md](FINAL-RUNS.md) first
-   - `compare-check`: the normal and the picked settings, every scenario once on one machine, about 75 minutes
+   - `compare-check`: the normal and the picked settings, every scenario once on one machine, about 70 minutes
    - `compare`: the normal against the picked settings on 5 machines, about 2.5 hours. Read [COMPARISON.md](COMPARISON.md) first
 4. When it finishes, open the run. The table of results is on its summary page, and the full logs are
    under **Artifacts** at the bottom.

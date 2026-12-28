@@ -1,12 +1,10 @@
 # Runs the experiment on free GitHub machines and saves the logs as a zip file.
 name: 2 - Run the experiment
 on:
-  push:                     # TEMPORARY, only while testing before the merge
-    branches: [compare-settings]
   workflow_dispatch:        # starts only when you press "Run workflow"
     inputs:
       what:
-        description: "quick = 1 normal run (10 min). pilot = every scenario once (1 hour). final = the final test on 5 machines (90 min). compare = normal against picked settings on 5 machines (about 2.5 hours). compare-check = a small try of compare (75 min)."
+        description: "quick = 1 normal run (10 min). pilot = every scenario once (1 hour). final = the final test on 5 machines (90 min). compare = normal against picked settings on 5 machines (about 2.5 hours). compare-check = a small try of compare (70 min)."
         type: choice
         options: [quick, pilot, final, compare-check, compare]
         default: quick
@@ -26,7 +24,7 @@ jobs:
       run:
         shell: bash         # stop if any part of a step fails
     env:
-      WHAT: ${{ inputs.what || 'compare-check' }}
+      WHAT: ${{ inputs.what }}
       MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
