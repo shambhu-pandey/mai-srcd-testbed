@@ -2,6 +2,8 @@
 
 The final test runs on 5 machines. For times, each machine first gives ONE number (its middle value).
 The table then shows the middle of those numbers, with the lowest and the highest.
+
+The comparison gives one table with both groups of settings, and checks the prediction in PREDICTION.md.
 """
 import csv
 import json
@@ -55,8 +57,8 @@ def p95(values):
     return values[min(len(values) - 1, int(0.95 * len(values)))]
 
 
-def table():
-    runs = {r["run_id"]: r for r in read("runs") if r["scenario"] != "practice"}       # the practice run is not counted
+def table(policy):
+    runs = {r["run_id"]: r for r in read("runs") if r["scenario"] != "practice" and r["policy_id"] == policy}     # practice is not counted
     deploys, recovery, findings, resources, requests = (
         [x for x in read(name) if x["run_id"] in runs] for name in ("deployments", "recovery", "findings", "resources", "requests"))
     prices = json.loads(next(LOGS.glob("**/prices.json")).read_text())
@@ -143,22 +145,118 @@ def table():
     return rows, runs
 
 
-if __name__ == "__main__":
-    if not read("runs"):
+def check_prediction():
+    """Tests every line of PREDICTION.md that can be wrong. The limits below are copied from that file."""
+    runs = {r["run_id"]: r for r in read("runs") if r["scenario"] != "practice"}
+    deploys = {d["run_id"]: d for d in read("deployments") if d["run_id"] in runs}
+    recovery = {r["run_id"]: r for r in read("recovery") if r["run_id"] in runs}
+    resources = read("resources")
+    rows = []
+
+    def pick(policy, scenario, variant=None):
+        return [i for i, r in runs.items() if (r["policy_id"], r["scenario"], r["variant"]) == (policy, scenario, variant)]
+
+    def middle(ids, value):
+        """The middle of the machines. None if a value is missing, for example when a run never recovered."""
+        by_machine = {}
+        for i in ids:
+            by_machine.setdefault(runs[i]["machine"], []).append(value(i))
+        if not by_machine or any(v is None for values in by_machine.values() for v in values):
+            return None
+        return statistics.median(statistics.median(v) for v in by_machine.values())
+
+    def add(what, normal, picked, expected, right):
+        show = lambda v: "no data" if v is None else v if isinstance(v, str) else f"{v:.1f}"
+        rows.append((what, show(normal), show(picked), expected, "cannot say" if right is None else "yes" if right else "**no**"))
+
+    def between(what, low, high, value, scenario, variant=None):
+        old, new = (middle(pick(p, scenario, variant), value) for p in ("baseline", "picked"))
+        add(what, old, new, f"{low} to {high}", None if new is None else low <= new <= high)
+
+    back = lambda i: seconds(recovery[i]["t_failure"], recovery[i]["t_recovered"]) if i in recovery and recovery[i]["t_recovered"] else None
+    for fault, low, high in (("F1", 26, 36), ("F2", 26, 36), ("F3", 26, 36), ("F4", 26, 36), ("F5", 8, 12), ("F6", 28, 38)):
+        between(f"Recovery {fault}, seconds", low, high, back, "s5", fault)
+
+    def mean_of_six(policy):
+        by_machine = {}
+        for i, r in runs.items():
+            if r["policy_id"] == policy and r["scenario"] == "s5":
+                by_machine.setdefault(r["machine"], []).append(back(i))
+        if not by_machine or any(None in v or len(v) != 6 for v in by_machine.values()):
+            return None
+        return statistics.median(statistics.mean(v) for v in by_machine.values())
+
+    old, new = mean_of_six("baseline"), mean_of_six("picked")
+    add("Recovery, mean of the six faults, seconds", old, new, "24 to 33", None if new is None else 24 <= new <= 33)
+    between("F5, seconds of errors", 6, 10, lambda i: recovery[i]["outage_s"] if i in recovery else None, "s5", "F5")
+    old, new = (middle(pick(p, "s5", "F5"), lambda i: deploys[i]["images_lost"]) for p in ("baseline", "picked"))
+    add("F5, images lost", old, new, "lower than normal", None if None in (old, new) else new < old)
+
+    passed = lambda ids: sum(i in deploys and deploys[i]["outcome"] == "healthy" for i in ids)
+    count = lambda ids: f"{passed(ids)} of {len(ids)}" if ids else None
+    old, new = pick("baseline", "s1"), pick("picked", "s1")
+    add("Normal releases that pass", count(old), count(new), "at most 1 fails", len(new) - passed(new) < 2 if new else None)
+    a, b = (middle(ids, lambda i: seconds(runs[i]["t_start"], runs[i]["t_end"])) for ids in (old, new))
+    add("Pipeline time, normal release, seconds", a, b, "within 10% of normal", None if None in (a, b) else abs(b - a) <= 0.1 * a)
+
+    def use(i):
+        d = deploys[i]
+        mine = [50 * (min(1, r["cpu_used"] / d["cpu_allocated"]) + min(1, r["mem_used_gib"] / d["mem_allocated_gib"]))
+                for r in resources if r["run_id"] == i and r["version"] == i]
+        return statistics.mean(mine) if mine else None
+
+    a, b = (middle([i for i in ids if passed([i])], use) for ids in (old, new))
+    add("Resource use, normal release, %", a, b, "higher than normal", None if None in (a, b) else b > a)
+    killed = lambda ids: sum("OOMKilled" in (deploys[i].get("container_trouble") or "") for i in ids if i in deploys)
+    old, new = pick("baseline", "s2"), pick("picked", "s2")
+    add("More images: releases that pass", count(old), count(new), "all", passed(new) == len(new) if new else None)
+    add("More images: containers stopped for memory", str(killed(old)), str(killed(new)), "0", killed(new) == 0 if new else None)
+    old, new = pick("baseline", "s6"), pick("picked", "s6")
+    add("Load jump: releases that pass", count(old), count(new), "at most 2 (no better)", passed(new) < 3 if new else None)
+    return rows
+
+
+def show(head, rows):
+    print("| " + " | ".join(head) + " |\n|" + " --- |" * len(head))
+    for row in rows:
+        print("| " + " | ".join(row) + " |")
+
+
+def main():
+    policies = [p for p in SETTINGS["policies"] if any(r["policy_id"] == p for r in read("runs"))]
+    if not policies:
         raise SystemExit("There are no finished runs to measure. Look at the step above to see what went wrong.")
-    rows, runs = table()
-    with open(LOGS / "metrics.csv", "w", newline="") as f:
-        csv.writer(f).writerows([("metric", "group", "value", "detail"), *rows])
+    results, runs = {}, {}
+    for policy in policies:
+        results[policy], some = table(policy)
+        runs |= some
+        # The usual name for one group of settings. The comparison gives one file for each group.
+        name = "metrics.csv" if len(policies) == 1 else f"metrics-{policy}.csv"
+        with open(LOGS / name, "w", newline="") as f:
+            csv.writer(f).writerows([("metric", "group", "value", "detail"), *results[policy]])
     machines = {r["machine"]: r["cpu_model"] for r in runs.values()}
     print(f"## Results from {len(machines)} machine{'s' * (len(machines) > 1)} and {len(runs)} runs\n")
     if len(machines) < 5:
         print("A test of the test bed. Do not report these numbers as final results.\n")
-    print("| Metric | Which runs | Value | Detail |\n| --- | --- | --- | --- |")
-    for row in rows:
-        print("| " + " | ".join(row) + " |")
+    if len(policies) == 1:
+        show(("Metric", "Which runs", "Value", "Detail"), results[policies[0]])
+    else:
+        sides = [{row[:2]: row[2:] for row in results[p]} for p in policies]
+        cell = lambda side, key: "<br>".join(x for x in side.get(key, ("no data",)) if x)
+        show(("Metric", "Which runs", "Normal settings", "Picked settings"),
+             [(*key, *(cell(side, key) for side in sides)) for key in dict.fromkeys(k for side in sides for k in side)])
+        print("\n### Was the prediction right?\n\nThe limits were fixed in PREDICTION.md before the test.\n")
+        checks = check_prediction()
+        show(("What", "Normal", "Picked", "Predicted for picked", "Right?"), checks)
+        with open(LOGS / "prediction.csv", "w", newline="") as f:
+            csv.writer(f).writerows([("what", "normal", "picked", "predicted", "right"), *checks])
     print("\nProcessors: " + "; ".join(f"machine {m}: {name}" for m, name in sorted(machines.items())))
     if len({r["versions_hash"] for r in runs.values()}) > 1:
         print("\n**Warning:** the machines did not all use the same tool versions. See versions.txt of each machine.")
     broken = read("broken_runs")
     if broken:
         print(f"\n**{len(broken)} runs broke:** " + ", ".join(b["run_id"] for b in broken))
+
+
+if __name__ == "__main__":
+    main()
