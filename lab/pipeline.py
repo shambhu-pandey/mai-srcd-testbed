@@ -8,7 +8,6 @@ from common import CONTEXT, LOGS, NAMESPACE, ROOT, SETTINGS, WORK, log, now, run
 from traffic import SMALL, send
 
 IMAGE = "localhost/imaging-app"
-CONFIG = SETTINGS["config"]
 TRIVY = ROOT / "bin/trivy"
 
 # Scenario 5: how each planned failure is switched on.
@@ -43,8 +42,8 @@ class SmokeFailed(Exception):
 
 
 class Pipeline:
-    def __init__(self, run_id, changes, seeded=False):
-        self.run_id, self.changes, self.seeded = run_id, changes, seeded
+    def __init__(self, run_id, config, changes, seeded=False):
+        self.run_id, self.config, self.changes, self.seeded = run_id, config, changes, seeded
         self.stages, self.findings, self.t_deploy, self.t_detected, self.t_bad = [], [], None, None, None
 
     def go(self):
@@ -112,11 +111,11 @@ class Pipeline:
 
     def deploy(self):
         """Start the new version. --atomic means: if it does not become healthy in time, go back by itself."""
-        values = {"image.tag": self.run_id, "cpu": CONFIG["cpu"], "memory": CONFIG["memory"],
-                  "maxSurge": CONFIG["max_surge"], "maxUnavailable": CONFIG["max_unavailable"]}
+        values = {"image.tag": self.run_id, "cpu": self.config["cpu"], "memory": self.config["memory"],
+                  "maxSurge": self.config["max_surge"], "maxUnavailable": self.config["max_unavailable"]}
         values |= self.changes
         command = ["helm", "upgrade", "imaging", "chart", "-n", NAMESPACE, "--kube-context", CONTEXT,
-                   "--reset-values", "--atomic", "--debug", "--timeout", f"{CONFIG['rollout_timeout_s']}s"]
+                   "--reset-values", "--atomic", "--debug", "--timeout", f"{self.config['rollout_timeout_s']}s"]
         for name, value in values.items():
             command += ["--set-string" if name in ("cpu", "cpuRequest", "image.tag") else "--set", f"{name}={value}"]
         self.t_deploy = now()

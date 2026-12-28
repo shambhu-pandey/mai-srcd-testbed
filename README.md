@@ -15,6 +15,8 @@ cluster, breaks it on purpose in six known ways, and records what happens.
    - `quick`: one normal release on one machine, about 10 minutes
    - `pilot`: every scenario on one machine, about 1 hour
    - `final`: the final test on 5 machines together, about 90 minutes. Read [FINAL-RUNS.md](FINAL-RUNS.md) first
+   - `compare-check`: the normal and the picked settings, every scenario once on one machine, about 75 minutes
+   - `compare`: the normal against the picked settings on 5 machines, about 2.5 hours. Read [COMPARISON.md](COMPARISON.md) first
 4. When it finishes, open the run. The table of results is on its summary page, and the full logs are
    under **Artifacts** at the bottom.
 
@@ -50,7 +52,8 @@ exactly when users would have noticed a problem.
 | `lab/pipeline.py` | The pipeline shown above |
 | `lab/truth.csv`, `lab/seeds.py` | The answer sheet of 16 planted flaws and 16 safe twins, and the script that makes them |
 | `lab/experiment.py` | Runs everything in shuffled order and writes the logs |
-| `lab/metrics.py` | Turns the logs into the metrics |
+| `lab/metrics.py` | Turns the logs into the metrics, and checks the prediction after a comparison |
+| `COMPARISON.md`, `PREDICTION.md` | The rules of the comparison, and the prediction that was fixed before it |
 | `.github/workflows/` | The two buttons in the Actions tab |
 
 ## The scenarios

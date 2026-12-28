@@ -1,12 +1,14 @@
 # Runs the experiment on free GitHub machines and saves the logs as a zip file.
 name: 2 - Run the experiment
 on:
+  push:                     # TEMPORARY, only while testing before the merge
+    branches: [compare-settings]
   workflow_dispatch:        # starts only when you press "Run workflow"
     inputs:
       what:
-        description: "quick = 1 normal run (10 min). pilot = every scenario once (1 hour). final = the final test on 5 machines (90 min)."
+        description: "quick = 1 normal run (10 min). pilot = every scenario once (1 hour). final = the final test on 5 machines (90 min). compare = normal against picked settings on 5 machines (about 2.5 hours). compare-check = a small try of compare (75 min)."
         type: choice
-        options: [quick, pilot, final]
+        options: [quick, pilot, final, compare-check, compare]
         default: quick
 permissions:
   contents: read            # this job can read the code, and change nothing
@@ -19,12 +21,12 @@ jobs:
     strategy:
       fail-fast: false      # if one machine has a problem, the others go on
       matrix:
-        machine: ${{ fromJSON(inputs.what == 'final' && '[1, 2, 3, 4, 5]' || '[1]') }}
+        machine: ${{ fromJSON((inputs.what == 'final' || inputs.what == 'compare') && '[1, 2, 3, 4, 5]' || '[1]') }}
     defaults:
       run:
         shell: bash         # stop if any part of a step fails
     env:
-      WHAT: ${{ inputs.what }}
+      WHAT: ${{ inputs.what || 'compare-check' }}
       MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -47,10 +49,10 @@ jobs:
           name: logs-${{ github.run_number }}-machine-${{ matrix.machine }}
           path: logs/
 
-  together:                 # after the final test: one table and one zip from all 5 machines
+  together:                 # after the final test or the comparison: one table and one zip from all 5 machines
     name: all machines together
     needs: run
-    if: ${{ !cancelled() && inputs.what == 'final' }}
+    if: ${{ !cancelled() && (inputs.what == 'final' || inputs.what == 'compare') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
